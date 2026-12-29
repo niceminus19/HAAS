@@ -1,0 +1,22 @@
+# A nudge, not a medical device: it stays quiet if the power, network or Home
+# Assistant is down. Keep another reminder for anything that matters.
+id: haas_medicine
+alias: "HAAS: medicine"
+description: Two doses a day. Speaks again while unticked; logged missed after 2 hours.
+mode: queued
+triggers:
+  - trigger: time
+    at: "08:00:00"
+    id: morning
+  - trigger: time
+    at: "20:00:00"
+    id: evening
+actions:
+  - action: script.alert_raise
+    data:
+      type: medicine
+      title: medicine
+      detail: "{{ trigger.id | title }} dose."
+      message: Please take your medicine.
+      nag_message: Just a reminder. Please take your medicine.
+      expires: "{{ (now() + timedelta(hours=2)).isoformat() }}"

@@ -1,0 +1,16 @@
+# Any button, remote or NFC tag. In Home Assistant, build the trigger with "When a
+# device button is pressed" and paste it here, or keep the event entity form below.
+id: haas_button_done
+alias: "HAAS: button marks newest done"
+mode: single
+triggers:
+  - trigger: state
+    entity_id: event.replace_me_button
+    not_from: [unavailable, unknown]
+    not_to: [unavailable, unknown]
+actions:
+  - action: script.alert_serve_newest
+    response_variable: res
+  # A sound back, if house.jinja has one: done, or nothing was pending.
+  - action: script.alert_sound
+    data: {kind: "{{ 'cleared' if res.cleared != '' else 'empty' }}"}

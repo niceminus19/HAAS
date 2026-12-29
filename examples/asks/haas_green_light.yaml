@@ -1,0 +1,22 @@
+# The ask:  "Make this light go green at 6 on Tuesdays."
+# Goes in:  config/automations/
+id: haas_green_light
+alias: "HAAS: green light on Tuesdays"
+description: Green for 30 minutes, then back to however the light was.
+mode: single
+triggers:
+  - trigger: time
+    at: "18:00:00"
+conditions:
+  - {condition: time, weekday: [tue]}
+actions:
+  - action: scene.create
+    data:
+      scene_id: haas_green_light_before
+      snapshot_entities: [light.replace_me_lamp]
+  - action: light.turn_on
+    target: {entity_id: light.replace_me_lamp}
+    data: {rgb_color: [0, 255, 0]}
+  - delay: {minutes: 30}
+  - action: scene.turn_on
+    target: {entity_id: scene.haas_green_light_before}

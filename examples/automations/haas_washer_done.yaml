@@ -1,0 +1,31 @@
+# For appliances that report "finished" as an on/off entity. If yours reports a
+# state such as "complete" on a sensor instead, change `to:` to that word.
+id: haas_washer_done
+alias: "HAAS: washer done"
+description: Raised when the cycle ends, cleared when the door opens.
+mode: queued
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.replace_me_washer_finished
+    from: "off"
+    to: "on"
+    id: done
+  - trigger: state
+    entity_id: binary_sensor.replace_me_washer_door
+    from: "off"
+    to: "on"
+    id: opened
+actions:
+  - if:
+      - {condition: trigger, id: done}
+    then:
+      - action: script.alert_raise
+        data:
+          type: washer
+          title: the washer is done
+          detail: Move the load to the dryer.
+          message: The laundry is done.
+          expires: "{{ (now() + timedelta(hours=12)).isoformat() }}"
+    else:
+      - action: script.alert_clear_type
+        data: {type: washer, outcome: served}

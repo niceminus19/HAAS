@@ -1,0 +1,13 @@
+id: haas_voice_status
+alias: "HAAS: voice status"
+description: Ask Assist what's pending.
+mode: single
+triggers:
+  - trigger: conversation
+    command:
+      - "what's pending"
+      - "what is pending"
+      - "[any] pending alerts"
+      - "alert status"
+actions:
+  - set_conversation_response: "{{ state_attr('sensor.haas_alerts', 'spoken') }}"

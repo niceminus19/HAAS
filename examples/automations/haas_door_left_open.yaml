@@ -1,0 +1,27 @@
+id: haas_door_left_open
+alias: "HAAS: door left open"
+description: Raised after 10 minutes open, cleared by closing it.
+mode: queued
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.replace_me_garage_door
+    to: "on"
+    for: "00:10:00"
+    id: open
+  - trigger: state
+    entity_id: binary_sensor.replace_me_garage_door
+    to: "off"
+    id: closed
+actions:
+  - if:
+      - {condition: trigger, id: open}
+    then:
+      - action: script.alert_raise
+        data:
+          type: door
+          title: the garage door is open
+          detail: It has been open for 10 minutes.
+          expires: "{{ (now() + timedelta(hours=6)).isoformat() }}"
+    else:
+      - action: script.alert_clear_type
+        data: {type: door, outcome: served}

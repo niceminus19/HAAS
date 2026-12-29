@@ -1,0 +1,114 @@
+{#- ==========================================================================
+  alerts.jinja — WHAT CAN BE ALERTED. Types and voices are data; edit freely.
+  `make deploy` ships and reloads it.
+
+  Alert types. The key is the identity; everything else is a property.
+    emoji  the type's mark on the to-do list. Unique, and ONE codepoint (no
+           variation selectors): `make test` checks both.
+    hs     lamp color, [hue 0-360, saturation 0-100].   bri  lamp brightness %.
+    mode   persist = waits for a person; past due it logs "missed"
+           flash   = only informs; past due it logs "expired"
+    nag    optional {'every': minutes, 'times': N}: speak again while unticked
+    notify optional list of notify services for this type (default: house.jinja)
+  Keep 'emoji' first and 'mode' on the same line: tools/haas_ledger.py reads them.
+========================================================================== -#}
+{%- macro alert_types() -%}
+{{ {
+  'washer':    {'emoji': '🧺', 'title': 'Washer done',  'hs': [195, 100], 'bri': 60,  'mode': 'persist'},
+  'dryer':     {'emoji': '👕', 'title': 'Dryer done',   'hs': [28, 100],  'bri': 60,  'mode': 'persist'},
+  'trash_out': {'emoji': '🚮', 'title': 'Trash out',    'hs': [320, 100], 'bri': 75,  'mode': 'persist'},
+  'trash_in':  {'emoji': '🏠', 'title': 'Bins in',      'hs': [320, 45],  'bri': 75,  'mode': 'persist'},
+  'medicine':  {'emoji': '💊', 'title': 'Medicine',     'hs': [270, 80],  'bri': 100, 'mode': 'persist', 'nag': {'every': 10, 'times': 2}},
+  'pet_food':  {'emoji': '🐕', 'title': 'Pet food',     'hs': [50, 100],  'bri': 100, 'mode': 'persist'},
+  'water_on':  {'emoji': '🚿', 'title': 'Water on',     'hs': [90, 100],  'bri': 100, 'mode': 'flash'},
+  'water_off': {'emoji': '🛑', 'title': 'Water off',    'hs': [140, 100], 'bri': 100, 'mode': 'persist'},
+  'door':      {'emoji': '🚪', 'title': 'Door open',    'hs': [0, 100],   'bri': 100, 'mode': 'persist', 'nag': {'every': 5, 'times': 3}},
+  'reminder':  {'emoji': '📌', 'title': 'Reminder',     'hs': [220, 80],  'bri': 80,  'mode': 'persist'}
+} | to_json }}
+{%- endmacro -%}
+
+{#- Voices take turns by day. 'voice' is passed to your TTS engine; '' = its default.
+    {title} and {detail} are filled in. One entry = one voice every day. 'name' is
+    only a label for you.
+    With Piper, use the names of voices your server has, for example
+    'en_US-lessac-medium' and 'en_GB-alan-medium'. -#}
+{%- macro personas() -%}
+{{ [
+  {'name': 'Plain', 'voice': '', 'lines': [
+     'Time for {title}. {detail}',
+     '{title}. {detail}']},
+  {'name': 'Butler', 'voice': '', 'lines': [
+     'Pardon the interruption. {title}. {detail}',
+     'If I may: {title}. {detail}']}
+] | to_json }}
+{%- endmacro -%}
+
+{#- ---- Nothing below here needs editing. ------------------------------------ -#}
+
+{#- Type key from a to-do item's summary ('' if it isn't an alert). -#}
+{%- macro type_of(summary) -%}
+{%- set ns = namespace(k='') -%}
+{%- for k, t in (alert_types() | from_json).items() if (summary | default('', true) | string).startswith(t.emoji ~ ' ') -%}
+{%- set ns.k = k -%}
+{%- endfor -%}
+{{ ns.k }}
+{%- endmacro -%}
+
+{#- The queue, parsed once: to-do items → alerts only, list order kept (newest last).
+    [{uid, type, summary, title, detail, due}] -#}
+{%- macro queue(items) -%}
+{%- set ns = namespace(out=[]) -%}
+{%- for i in items or [] -%}
+{%- set k = type_of(i.summary) | trim -%}
+{%- if k -%}
+{%- set ns.out = ns.out + [{'uid': i.uid, 'type': k, 'summary': i.summary, 'title': i.summary[2:] | trim,
+                            'detail': i.description | default('', true), 'due': i.due | default('')}] -%}
+{%- endif -%}
+{%- endfor -%}
+{{ ns.out | to_json }}
+{%- endmacro -%}
+
+{%- macro today_persona() -%}
+{%- set ps = personas() | from_json -%}
+{{ ps[(now().strftime('%j') | int) % (ps | count)] | to_json }}
+{%- endmacro -%}
+
+{#- Today's voice + one line. `message` is spoken verbatim; otherwise a persona
+    line is filled in. → {"voice","text"} -#}
+{%- macro announce(title, detail, message='') -%}
+{%- set p = today_persona() | from_json -%}
+{%- set line = message if message else (p.lines | random | replace('{title}', title) | replace('{detail}', detail)) -%}
+{{ {'voice': p.voice, 'text': line | trim} | to_json }}
+{%- endmacro -%}
+
+{#- Phones for one type: its own `notify` list, else the house's. -#}
+{%- macro targets_for(kind) -%}
+{%- from 'haas/house.jinja' import house -%}
+{%- set t = (alert_types() | from_json).get(kind, {}) -%}
+{{ (t.notify if t.notify is defined else (house() | from_json).notify) | to_json }}
+{%- endmacro -%}
+
+{#- Colored dot for a hue, so lists match the lamp. -#}
+{%- macro dot(hs) -%}
+{%- set h = hs[0] | float -%}
+{%- if (hs[1] | float) < 20 -%}⚪{%- elif h < 15 or h >= 345 -%}🔴{%- elif h < 40 -%}🟠{%- elif h < 70 -%}🟡{%- elif h < 170 -%}🟢{%- elif h < 260 -%}🔵{%- else -%}🟣{%- endif -%}
+{%- endmacro -%}
+
+{#- hs at full value → "#rrggbb". -#}
+{%- macro hs_hex(h, s) -%}
+{%- set c = s / 100 -%}
+{%- set hp = (h % 360) / 60 -%}
+{%- set x = c * (1 - ((hp % 2) - 1) | abs) -%}
+{%- set m = 1 - c -%}
+{%- set rgb = [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][hp | int] -%}
+{{ '#%02x%02x%02x' | format(((rgb[0] + m) * 255) | round | int, ((rgb[1] + m) * 255) | round | int, ((rgb[2] + m) * 255) | round | int) }}
+{%- endmacro -%}
+
+{#- Markdown legend: every type as a colored dot, in hue order. -#}
+{%- macro palette_md() -%}
+{%- set ns = namespace(rows=[]) -%}
+{%- for k, t in (alert_types() | from_json).items() | sort(attribute='1.hs.0') -%}
+{%- set ns.rows = ns.rows + ['<font color="' ~ (hs_hex(t.hs[0], t.hs[1]) | trim) ~ '">⬤</font> ' ~ t.emoji ~ ' ' ~ t.title ~ ' <small>· ' ~ k ~ ' · ' ~ t.mode ~ '</small>'] -%}
+{%- endfor -%}
+{{ ns.rows | join('\n\n') }}
+{%- endmacro -%}

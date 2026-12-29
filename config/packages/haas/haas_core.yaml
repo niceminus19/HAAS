@@ -1,0 +1,584 @@
+# ============================================================================
+# haas_core.yaml — the ENGINE. Knows nothing about your house or your brands:
+# devices come from house.jinja, alert types from alerts.jinja.
+#
+# Truth lives in the Local To-do list "Alerts" (todo.alerts), kept human-clean:
+#   title       = "<emoji> <Title>"   ← the emoji is the type key
+#   description = what to do
+#   due         = expiry
+# The lamp is a RENDER of the queue. Items without a known emoji are ignored, so
+# hand-added to-dos are safe. Two events let anything else join in:
+#   alert_raised   {uid, type, title, detail}
+#   alert_cleared  {uid, type, title, detail, outcome}
+# ============================================================================
+
+script:
+  alert_raise:
+    alias: "Alert · raise"
+    mode: queued
+    max: 20
+    fields:
+      type:    {description: "Key from alert_types() in alerts.jinja", example: washer, required: true}
+      title:   {description: "Spoken + list title", example: "the washer is done", required: true}
+      detail:  {description: "What to do", example: "Move the load to the dryer.", required: true}
+      expires: {description: "ISO datetime; past this it is cleared (persist → missed, flash → expired). Default: 23:59", example: "2030-01-01T12:00:00-05:00"}
+      message: {description: "Exact words to speak; omit for a persona line", example: "The laundry is done."}
+      nag_message: {description: "Words for follow-ups (types with `nag`)", example: "Just a reminder."}
+      speak:   {description: "Announce it", example: true}
+    sequence:
+      - variables:
+          t: >-
+            {% from 'haas/alerts.jinja' import alert_types %}
+            {{ (alert_types() | from_json).get(type, {}) }}
+          h: >-
+            {% from 'haas/house.jinja' import house %}
+            {{ house() | from_json }}
+      - if: "{{ t.emoji is not defined }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: haas-unknown-type
+              title: "HAAS: unknown alert type"
+              message: "'{{ type }}' isn't in alert_types(), so \"{{ title }}\" was not raised."
+          - action: script.alert_sound
+            data: {kind: error}
+          - stop: "unknown alert type"
+            error: true
+      - variables:
+          summary: "{{ t.emoji }} {{ title[0] | upper }}{{ title[1:] }}"
+      # Snapshot uids first, so the new item's uid is the one that wasn't there before.
+      - action: todo.get_items
+        target: {entity_id: todo.alerts}
+        data: {status: needs_action}
+        response_variable: before
+      - action: todo.add_item
+        target: {entity_id: todo.alerts}
+        data:
+          item: "{{ summary }}"
+          description: "{{ detail }}"
+          due_datetime: "{{ expires | default(today_at('23:59').isoformat(), true) }}"
+      - action: script.alert_render_lights
+      - action: todo.get_items
+        target: {entity_id: todo.alerts}
+        data: {status: needs_action}
+        response_variable: added
+      - variables:
+          uid: >-
+            {% set old = before['todo.alerts']['items'] | map(attribute='uid') | list %}
+            {{ (added['todo.alerts']['items'] | rejectattr('uid', 'in', old) | list | first).uid }}
+          phones: >-
+            {% from 'haas/alerts.jinja' import targets_for %}
+            {{ targets_for(type) }}
+      - event: alert_raised
+        event_data:
+          uid: "{{ uid }}"
+          type: "{{ type }}"
+          title: "{{ summary }}"
+          detail: "{{ detail }}"
+      - action: persistent_notification.create
+        data:
+          notification_id: "haas-{{ uid }}"
+          title: "{{ summary }}"
+          message: "{{ detail }}"
+      # The uid rides in the tag and the action id, so a tap clears exactly this alert.
+      - repeat:
+          for_each: "{{ phones }}"
+          sequence:
+            - action: "{{ repeat.item }}"
+              continue_on_error: true
+              data:
+                title: "{{ summary }}"
+                message: "{{ detail }}"
+                data:
+                  tag: "haas-{{ uid }}"
+                  group: haas
+                  actions:
+                    - action: "HAAS_SERVE_{{ uid }}"
+                      title: "Done"
+      # Follow-ups run in the background so this queue never waits on them.
+      - if: "{{ t.nag is defined and h.speak_via != '' }}"
+        then:
+          - action: script.turn_on
+            target: {entity_id: script.alert_nag}
+            data:
+              variables:
+                uid: "{{ uid }}"
+                message: "{{ nag_message | default('Reminder: ' ~ (message | default(title, true)), true) }}"
+                every: "{{ t.nag.every }}"
+                times: "{{ t.nag.times }}"
+      - if: "{{ speak | default(true) and h.speak_via != '' }}"
+        then:
+          - delay: {seconds: "{{ h.speak_delay | default(2) }}"}
+          - variables:
+              a: >-
+                {% from 'haas/alerts.jinja' import announce %}
+                {{ announce(title, detail, message | default('', true)) }}
+          - action: script.alert_speak
+            data: {voice: "{{ a.voice }}", message: "{{ a.text }}"}
+
+  alert_nag:
+    alias: "Alert · nag while unticked"
+    mode: parallel
+    max: 20
+    fields:
+      uid:     {description: "To-do item to watch"}
+      message: {description: "What to say each time"}
+      every:   {description: "Minutes between reminders", example: 10}
+      times:   {description: "How many reminders at most", example: 1}
+    sequence:
+      - repeat:
+          count: "{{ times | int(1) }}"
+          sequence:
+            - delay: {minutes: "{{ every | int(10) }}"}
+            - action: todo.get_items
+              target: {entity_id: todo.alerts}
+              data: {status: needs_action}
+              response_variable: r
+            - if: "{{ uid not in r['todo.alerts']['items'] | map(attribute='uid') | list }}"
+              then:
+                - stop: "ticked off; no more reminders"
+            - variables:
+                a: >-
+                  {% from 'haas/alerts.jinja' import announce %}
+                  {{ announce('', '', message) }}
+            - action: script.alert_speak
+              data: {voice: "{{ a.voice }}", message: "{{ a.text }}"}
+
+  # The one place anything is spoken. house.jinja picks the route.
+  alert_speak:
+    alias: "Alert · speak"
+    mode: queued
+    max: 10
+    fields:
+      message: {description: "Text to speak", example: "Test.", required: true}
+      voice:   {description: "Voice name for your TTS engine ('' = its default)", example: ""}
+      always:  {description: "Speak even in quiet hours (someone asked)", example: false}
+    sequence:
+      - if: "{% from 'haas/house.jinja' import quiet_now %}{{ quiet_now() | trim == 'yes' and not always | default(false) }}"
+        then:
+          - stop: "quiet hours"
+      - variables:
+          h: >-
+            {% from 'haas/house.jinja' import house %}
+            {{ house() | from_json }}
+          v: "{{ voice | default('', true) }}"
+      - choose:
+          - conditions: "{{ h.speak_via == 'tts' }}"
+            sequence:
+              - action: tts.speak
+                continue_on_error: true
+                target: {entity_id: "{{ h.tts }}"}
+                data: >-
+                  {{ dict({'media_player_entity_id': h.speaker, 'message': message},
+                          **({'options': {'voice': v}} if v else {})) }}
+          - conditions: "{{ h.speak_via == 'announce' }}"
+            sequence:
+              - action: media_player.play_media
+                continue_on_error: true
+                target: {entity_id: "{{ h.speaker }}"}
+                data:
+                  media_content_id: >-
+                    media-source://tts/{{ h.tts }}?message={{ message | urlencode }}{{ ('&voice=' ~ (v | urlencode)) if v else '' }}&cache=true
+                  media_content_type: music
+                  announce: true
+          - conditions: "{{ h.speak_via == 'satellite' }}"
+            sequence:
+              - action: assist_satellite.announce
+                continue_on_error: true
+                target: {entity_id: "{{ h.satellite }}"}
+                data: {message: "{{ message }}"}
+          - conditions: "{{ h.speak_via == 'script' }}"
+            sequence:
+              - action: script.turn_on
+                continue_on_error: true
+                target: {entity_id: "{{ h.script }}"}
+                data: {variables: {message: "{{ message }}", voice: "{{ v }}"}}
+
+  # A short clip as the reply (house.jinja → sounds). On the satellite you spoke to,
+  # else on the speaker, else silent.
+  alert_sound:
+    alias: "Alert · play a reply sound"
+    mode: queued
+    max: 10
+    fields:
+      kind:      {description: "cleared | empty | error", example: cleared, required: true}
+      device_id: {description: "Satellite that was spoken to (trigger.device_id)"}
+    sequence:
+      - variables:
+          clip: "{% from 'haas/house.jinja' import sound %}{{ sound(kind) | trim }}"
+          sat: >-
+            {{ (device_entities(device_id) | select('match', 'assist_satellite\.') | first | default(''))
+               if device_id | default('', true) else '' }}
+          speaker: >-
+            {% from 'haas/house.jinja' import house %}
+            {{ (house() | from_json).speaker }}
+      - if: "{{ clip == '' }}"
+        then:
+          - stop: "no sound set for this"
+      - if: "{{ sat != '' }}"
+        then:
+          - delay: 1   # let the satellite finish listening first
+          - action: assist_satellite.announce
+            continue_on_error: true
+            target: {entity_id: "{{ sat }}"}
+            data: {media_id: "{{ clip }}", preannounce: false}
+        else:
+          - if: "{{ speaker != '' }}"
+            then:
+              - action: media_player.play_media
+                continue_on_error: true
+                target: {entity_id: "{{ speaker }}"}
+                data: {media_content_id: "{{ clip }}", media_content_type: music, announce: true}
+
+  # Home Assistant drops what a light can't do (color, brightness, transition), so
+  # the same call works on a color strip or a plain white bulb.
+  alert_render_lights:
+    alias: "Alert · render lamp"
+    mode: queued
+    max: 10
+    sequence:
+      - variables:
+          h: >-
+            {% from 'haas/house.jinja' import house %}
+            {{ house() | from_json }}
+      - if: "{{ h.lamp == '' }}"
+        then:
+          - stop: "no lamp configured"
+      - action: todo.get_items
+        target: {entity_id: todo.alerts}
+        data: {status: needs_action}
+        response_variable: r
+      - variables:
+          active: >-
+            {% from 'haas/alerts.jinja' import queue %}
+            {{ queue(r['todo.alerts']['items']) | from_json | map(attribute='type') | list }}
+      - if: "{{ h.lamp_mode == 'cycle' and active | count >= 2 }}"
+        then:
+          - action: script.turn_on
+            target: {entity_id: script.alert_cycle_lights}
+          - stop: "cycling"
+      - action: script.turn_off
+        target: {entity_id: script.alert_cycle_lights}
+      - if: "{{ active | count == 0 }}"
+        then:
+          - action: light.turn_off
+            continue_on_error: true
+            target: {entity_id: "{{ h.lamp }}"}
+        else:
+          - variables:
+              t: >-
+                {% from 'haas/alerts.jinja' import alert_types %}
+                {{ (alert_types() | from_json)[active | last] }}
+          - action: light.turn_on
+            continue_on_error: true
+            target: {entity_id: "{{ h.lamp }}"}
+            data: {hs_color: "{{ t.hs }}", brightness_pct: "{{ t.bri | default(100) }}"}
+
+  # lamp_mode: cycle. Re-reads the queue every round, so changes show on the next breath.
+  alert_cycle_lights:
+    alias: "Alert · cycle lamp"
+    mode: restart
+    sequence:
+      - variables:
+          h: >-
+            {% from 'haas/house.jinja' import house %}
+            {{ house() | from_json }}
+      - repeat:
+          while: "{{ true }}"
+          sequence:
+            - action: todo.get_items
+              target: {entity_id: todo.alerts}
+              data: {status: needs_action}
+              response_variable: r
+            - variables:
+                looks: >-
+                  {% from 'haas/alerts.jinja' import queue, alert_types %}
+                  {% set types = alert_types() | from_json %}
+                  {% set ns = namespace(o=[]) %}
+                  {% for k in queue(r['todo.alerts']['items']) | from_json | map(attribute='type') %}
+                    {% set ns.o = ns.o + [{'hs': types[k].hs, 'bri': types[k].bri | default(100)}] %}
+                  {% endfor %}
+                  {{ ns.o }}
+            - if: "{{ looks | count < 2 }}"
+              then:
+                - stop: "fewer than two alerts; render takes over"
+            - repeat:
+                for_each: "{{ looks }}"
+                sequence:
+                  - action: light.turn_off
+                    continue_on_error: true
+                    target: {entity_id: "{{ h.lamp }}"}
+                    data: {transition: 0.6}
+                  - delay: {milliseconds: 600}
+                  - action: light.turn_on
+                    continue_on_error: true
+                    target: {entity_id: "{{ h.lamp }}"}
+                    data: {hs_color: "{{ repeat.item.hs }}", brightness_pct: "{{ repeat.item.bri }}", transition: 0.6}
+                  - delay: {seconds: 4}
+
+  alert_clear:
+    alias: "Alert · clear"
+    mode: queued
+    max: 50
+    fields:
+      uid:     {description: "To-do item uid", required: true}
+      outcome: {description: "served | missed | expired | dismissed", example: served}
+    sequence:
+      - action: todo.get_items
+        target: {entity_id: todo.alerts}
+        data: {status: needs_action}
+        response_variable: r
+      - variables:
+          item: >-
+            {% from 'haas/alerts.jinja' import queue %}
+            {{ queue(r['todo.alerts']['items']) | from_json | selectattr('uid', 'eq', uid) | first | default({}, true) }}
+      # Already gone (two taps, or two phones): nothing to do, nothing logged twice.
+      - if: "{{ item.uid is not defined }}"
+        then:
+          - stop: "not pending"
+      - action: todo.update_item
+        target: {entity_id: todo.alerts}
+        data: {item: "{{ uid }}", status: completed}
+      - event: alert_cleared
+        event_data:
+          uid: "{{ uid }}"
+          type: "{{ item.type }}"
+          title: "{{ item.summary }}"
+          detail: "{{ item.detail }}"
+          outcome: "{{ outcome | default('served', true) }}"
+      - action: persistent_notification.dismiss
+        data: {notification_id: "haas-{{ uid }}"}
+      - action: script.alert_render_lights
+
+  alert_clear_type:
+    alias: "Alert · clear by type"
+    mode: queued
+    max: 20
+    fields:
+      type:    {description: "Type key, e.g. washer", required: true}
+      outcome: {description: "served | missed | expired | dismissed", example: served}
+    sequence:
+      - action: todo.get_items
+        target: {entity_id: todo.alerts}
+        data: {status: needs_action}
+        response_variable: r
+      - repeat:
+          for_each: >-
+            {% from 'haas/alerts.jinja' import queue %}
+            {{ queue(r['todo.alerts']['items']) | from_json | selectattr('type', 'eq', type) | map(attribute='uid') | list }}
+          sequence:
+            - action: script.alert_clear
+              data: {uid: "{{ repeat.item }}", outcome: "{{ outcome | default('served', true) }}"}
+
+  # Returns {count: N cleared}.
+  alert_clear_all:
+    alias: "Alert · clear all"
+    mode: single
+    fields:
+      outcome: {description: "served | dismissed", example: served}
+    sequence:
+      - action: todo.get_items
+        target: {entity_id: todo.alerts}
+        data: {status: needs_action}
+        response_variable: r
+      - variables:
+          ids: >-
+            {% from 'haas/alerts.jinja' import queue %}
+            {{ queue(r['todo.alerts']['items']) | from_json | map(attribute='uid') | list }}
+      - repeat:
+          for_each: "{{ ids }}"
+          sequence:
+            - action: script.alert_clear
+              data: {uid: "{{ repeat.item }}", outcome: "{{ outcome | default('served', true) }}"}
+      - variables:
+          result: "{{ {'count': ids | count} }}"
+      - stop: "cleared all"
+        response_variable: result
+
+  # Bind it to any button or remote. Returns {cleared: "<title>" or ""}.
+  alert_serve_newest:
+    alias: "Alert · mark newest done"
+    mode: single
+    sequence:
+      - action: todo.get_items
+        target: {entity_id: todo.alerts}
+        data: {status: needs_action}
+        response_variable: r
+      - variables:
+          newest: >-
+            {% from 'haas/alerts.jinja' import queue %}
+            {% set q = queue(r['todo.alerts']['items']) | from_json %}
+            {{ q | last if q else {} }}
+      - if: "{{ newest.uid is defined }}"
+        then:
+          - action: script.alert_clear
+            data: {uid: "{{ newest.uid }}", outcome: served}
+      - variables:
+          result: "{{ {'cleared': newest.title | default('')} }}"
+      - stop: "newest done"
+        response_variable: result
+
+  alert_read_aloud:
+    alias: "Alert · read aloud"
+    mode: single
+    sequence:
+      - action: script.alert_speak
+        data: {message: "{{ state_attr('sensor.haas_alerts', 'spoken') }}", always: true}
+
+automation:
+  - id: haas_render_on_change
+    alias: "HAAS engine · lamp follows the queue"
+    description: "Covers items ticked in Home Assistant's own to-do list."
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: todo.alerts
+    actions:
+      - action: script.alert_render_lights
+
+  # Fires the moment the soonest alert comes due, with an hourly sweep and startup
+  # as a backstop.
+  - id: haas_sweeper
+    alias: "HAAS engine · expire past-due"
+    mode: queued
+    triggers:
+      - trigger: time
+        at: sensor.haas_next_due
+      - trigger: time_pattern
+        minutes: 7
+      - trigger: homeassistant
+        event: start
+    actions:
+      - delay: 1
+      - action: todo.get_items
+        target: {entity_id: todo.alerts}
+        data: {status: needs_action}
+        response_variable: r
+      - repeat:
+          for_each: >-
+            {% from 'haas/alerts.jinja' import queue, alert_types %}
+            {% set types = alert_types() | from_json %}
+            {% set ns = namespace(out=[]) %}
+            {% for i in queue(r['todo.alerts']['items']) | from_json
+               if i.due and as_local(as_datetime(i.due)) <= now() %}
+              {% set ns.out = ns.out + [{'uid': i.uid, 'outcome': 'expired' if types[i.type].mode == 'flash' else 'missed'}] %}
+            {% endfor %}
+            {{ ns.out }}
+          sequence:
+            - action: script.alert_clear
+              data: {uid: "{{ repeat.item.uid }}", outcome: "{{ repeat.item.outcome }}"}
+
+  - id: haas_phone_done
+    alias: "HAAS engine · phone Done button"
+    mode: queued
+    triggers:
+      - trigger: event
+        event_type: mobile_app_notification_action
+    conditions:
+      - condition: template
+        value_template: "{{ (trigger.event.data.action | default('')).startswith('HAAS_SERVE_') }}"
+    actions:
+      - action: script.alert_clear
+        data: {uid: "{{ trigger.event.data.action[11:] }}", outcome: served}
+
+  - id: haas_phone_clear
+    alias: "HAAS engine · take cleared alerts off phones"
+    mode: queued
+    max: 20
+    triggers:
+      - trigger: event
+        event_type: alert_cleared
+    actions:
+      - repeat:
+          for_each: >-
+            {% from 'haas/alerts.jinja' import targets_for %}
+            {{ targets_for(trigger.event.data.type) }}
+          sequence:
+            - action: "{{ repeat.item }}"
+              continue_on_error: true
+              data:
+                message: clear_notification
+                data: {tag: "haas-{{ trigger.event.data.uid }}"}
+
+template:
+  - triggers:
+      - trigger: state
+        entity_id: todo.alerts
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+    actions:
+      - action: todo.get_items
+        target: {entity_id: todo.alerts}
+        data: {status: needs_action}
+        response_variable: r
+      - variables:
+          q: >-
+            {% from 'haas/alerts.jinja' import queue %}
+            {{ queue(r['todo.alerts']['items']) | from_json }}
+    sensor:
+      # The queue as a sensor, for dashboards and voice. State = pending alerts.
+      - name: "HAAS alerts"
+        unique_id: haas_alerts
+        icon: mdi:bell-ring
+        state: "{{ q | count }}"
+        attributes:
+          items: >-
+            {% from 'haas/alerts.jinja' import alert_types %}
+            {% set types = alert_types() | from_json %}
+            {% set ns = namespace(out=[]) %}
+            {% for i in q %}
+              {% set ns.out = ns.out + [{'uid': i.uid, 'type': i.type, 'title': i.title, 'detail': i.detail,
+                  'due': i.due, 'hs': types[i.type].hs}] %}
+            {% endfor %}
+            {{ ns.out }}
+          spoken: >-
+            {% set t = q | map(attribute='title') | list %}
+            {% if t | count == 0 %}Nothing pending.
+            {% elif t | count == 1 %}One thing pending: {{ t[0] }}.
+            {% else %}{{ t | count }} things pending: {{ t[:-1] | join(', ') }}, and {{ t[-1] }}.{% endif %}
+          markdown: >-
+            {% from 'haas/alerts.jinja' import alert_types, dot %}
+            {% set types = alert_types() | from_json %}
+            {% set ns = namespace(lines=[]) %}
+            {% for i in q %}
+              {% set due = as_datetime(i.due) if i.due else none %}
+              {% set ns.lines = ns.lines + ['### ' ~ dot(types[i.type].hs) | trim ~ ' ' ~ i.summary
+                  ~ '\n' ~ i.detail
+                  ~ ('\n\n*expires ' ~ as_local(due).strftime('%-I:%M %p') ~ '*' if due else '')] %}
+            {% endfor %}
+            {{ ns.lines | join('\n\n---\n\n') if ns.lines else '### Nothing pending.' }}
+      - name: "HAAS next due"
+        unique_id: haas_next_due
+        device_class: timestamp
+        icon: mdi:timer-sand
+        state: >-
+          {% set dues = q | map(attribute='due') | select | map('as_datetime') | map('as_local') | list %}
+          {{ (dues | min).isoformat() if dues else none }}
+
+  - triggers:
+      - trigger: event
+        event_type: alert_cleared
+        id: cleared
+      - trigger: time
+        at: "00:00:00"
+        id: midnight
+    sensor:
+      - name: "HAAS done today"
+        unique_id: haas_done_today
+        icon: mdi:check-all
+        state: >-
+          {% set today = now().date() | string %}
+          {% set prev = (this.attributes.log | default([])) | selectattr('day', 'eq', today) | list %}
+          {{ (prev | count) + (1 if trigger.id == 'cleared' else 0) }}
+        attributes:
+          log: >-
+            {% set today = now().date() | string %}
+            {% set prev = (this.attributes.log | default([])) | selectattr('day', 'eq', today) | list %}
+            {% if trigger.id == 'cleared' %}
+              {% set e = trigger.event.data %}
+              {{ (prev + [{'day': today, 'at': now().strftime('%-I:%M %p'), 'type': e.type,
+                           'title': (e.title | default(''))[2:] | trim, 'detail': e.detail | default(''),
+                           'outcome': e.outcome | default('served')}])[-40:] }}
+            {% else %}{{ prev }}{% endif %}

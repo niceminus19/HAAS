@@ -1,0 +1,18 @@
+# For any appliance at all: a smart plug that measures power. Watch one cycle and
+# set the two numbers for your machine. Check the plug is rated for its load.
+id: haas_dryer_done
+alias: "HAAS: dryer done (by power)"
+description: Power drops below 5 W and stays there for 3 minutes.
+mode: single
+triggers:
+  - trigger: numeric_state
+    entity_id: sensor.replace_me_dryer_power
+    below: 5
+    for: "00:03:00"
+actions:
+  - action: script.alert_raise
+    data:
+      type: dryer
+      title: the dryer is done
+      detail: Fold or hang the load.
+      expires: "{{ (now() + timedelta(hours=12)).isoformat() }}"

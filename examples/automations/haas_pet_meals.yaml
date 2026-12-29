@@ -1,0 +1,28 @@
+id: haas_pet_meals
+alias: "HAAS: pet meals"
+description: Breakfast and dinner. The first person to feed them ticks it, so nobody feeds them twice.
+mode: queued
+triggers:
+  - trigger: time
+    at: "07:00:00"
+    id: breakfast
+  - trigger: time
+    at: "17:00:00"
+    id: dinner
+actions:
+  - if:
+      - {condition: trigger, id: breakfast}
+    then:
+      - action: script.alert_raise
+        data:
+          type: pet_food
+          title: the pets' breakfast
+          detail: One scoop each, fresh water.
+          expires: "{{ today_at('12:00').isoformat() }}"
+    else:
+      - action: script.alert_raise
+        data:
+          type: pet_food
+          title: the pets' dinner
+          detail: One scoop each.
+          expires: "{{ today_at('21:00').isoformat() }}"

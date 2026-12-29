@@ -1,0 +1,67 @@
+{#- ==========================================================================
+  house.jinja — YOUR HOUSE. The only file that names your devices.
+  An empty value switches that surface off, so the defaults run on any Home
+  Assistant with nothing but the "Alerts" to-do list. Add surfaces one at a time.
+  `python3 tools/haas_house.py discover` lists what your house has;
+  `python3 tools/haas_house.py check` proves every name below exists.
+
+  lamp       any light entity or light group, any brand. A color light shows which
+             alert it is; a white-only one just comes on. HAAS turns it OFF when
+             the queue empties, so give it a lamp of its own.
+  lamp_mode  newest = solid, the newest alert's color. One command per change,
+                      which suits cloud lights with request limits.
+             cycle  = breathe through every pending alert. A command every few
+                      seconds: local lights only.
+  speak_via  ''        silent
+             tts       tts.speak on a speaker (needs tts + speaker)
+             announce  play_media with announce, so music ducks and resumes on
+                       players that support it (needs tts + speaker)
+             satellite a voice satellite says it (needs satellite)
+             script    your own script gets {message, voice} (needs script).
+                       The way out for anything the others don't cover.
+  notify     companion-app services, e.g. ['notify.mobile_app_my_phone'].
+             Each alert arrives with a "Done" button.
+  speak_delay  seconds between the lamp and the voice, so they land together.
+  quiet      hours when nothing speaks up on its own, e.g. ['22:00', '07:00'];
+             [] = never quiet. The lamp, list and phones carry on, and it still
+             answers when you ask it something.
+  sounds     short clips instead of a spoken reply: no speech engine, no LLM.
+               cleared  "clear my alerts" worked      empty  nothing was pending
+               error    an alert couldn't be raised
+             Upload your own in Home Assistant's Media panel and give the file name,
+             or a list to pick from at random: ['done1.mp3', 'done2.mp3'].
+             They play on the voice satellite you spoke to, else on `speaker`.
+  NB: no '#' comments inside the dict: it is a Jinja expression.
+========================================================================== -#}
+{%- macro house() -%}
+{{ {
+  'lamp': '',
+  'lamp_mode': 'newest',
+  'speak_via': '',
+  'tts': '',
+  'speaker': '',
+  'satellite': '',
+  'script': '',
+  'notify': [],
+  'speak_delay': 2,
+  'quiet': [],
+  'sounds': {'cleared': '', 'empty': '', 'error': ''}
+} | to_json }}
+{%- endmacro -%}
+
+{#- 'yes' during quiet hours (they may run past midnight). -#}
+{%- macro quiet_now() -%}
+{%- set q = (house() | from_json).get('quiet', []) -%}
+{%- if q -%}
+{%- set hm = now().strftime('%H:%M') -%}
+{{ 'yes' if (q[0] <= hm < q[1] if q[0] <= q[1] else (hm >= q[0] or hm < q[1])) else '' }}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- One clip for a kind of reply, as Home Assistant's media id ('' if none is set). -#}
+{%- macro sound(kind) -%}
+{%- set f = (house() | from_json).get('sounds', {}).get(kind, '') -%}
+{%- set pool = [f] if f is string else f -%}
+{%- set pick = (pool | random) if pool else '' -%}
+{{ ('media-source://media_source/local/' ~ pick) if pick else '' }}
+{%- endmacro -%}

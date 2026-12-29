@@ -1,0 +1,39 @@
+id: haas_trash
+alias: "HAAS: trash"
+description: "Bins out the night before, back in after pickup."
+mode: queued
+triggers:
+  - trigger: time
+    at: "19:00:00"
+    id: take_out
+  - trigger: time
+    at: "18:00:00"
+    id: bring_in
+conditions:
+  - condition: or
+    conditions:
+      - condition: and
+        conditions:
+          - {condition: trigger, id: take_out}
+          - {condition: time, weekday: [wed]}
+      - condition: and
+        conditions:
+          - {condition: trigger, id: bring_in}
+          - {condition: time, weekday: [thu]}
+actions:
+  - if:
+      - {condition: trigger, id: take_out}
+    then:
+      - action: script.alert_raise
+        data:
+          type: trash_out
+          title: take out the trash
+          detail: Bins to the curb tonight.
+          expires: "{{ today_at('23:30').isoformat() }}"
+    else:
+      - action: script.alert_raise
+        data:
+          type: trash_in
+          title: bring in the bins
+          detail: Bins back from the curb.
+          expires: "{{ today_at('23:30').isoformat() }}"

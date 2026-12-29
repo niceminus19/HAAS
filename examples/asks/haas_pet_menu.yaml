@@ -1,0 +1,29 @@
+# The ask:  "Rotate a few recipes for the dogs' food and remind me twice daily.
+#            Here are the building blocks: rice, sweet potato, chicken, eggs, fish."
+# Goes in:  config/automations/
+# Check any homemade diet with a vet: the rotation is only as good as the recipes.
+id: haas_pet_menu
+alias: "HAAS: pet menu"
+description: Twice a day, with the next recipe in the rotation. Dinner is never breakfast again.
+mode: queued
+triggers:
+  - trigger: time
+    at: ["07:30:00", "17:00:00"]
+actions:
+  - variables:
+      recipes:
+        - rice, chicken, and an egg each
+        - sweet potato and fish
+        - rice, fish, and an egg each
+        - sweet potato and chicken
+      morning: "{{ now().hour < 12 }}"
+      # Two meals a day, so the count moves on by two each day and one for dinner.
+      # An odd shift each lap keeps the same recipe from always landing at breakfast.
+      n: "{{ now().toordinal() * 2 + (0 if morning else 1) }}"
+      recipe: "{{ recipes[(n + n // (recipes | count)) % (recipes | count)] }}"
+  - action: script.alert_raise
+    data:
+      type: pet_food
+      title: the dogs' food
+      detail: "{{ recipe[0] | upper }}{{ recipe[1:] }}."
+      expires: "{{ today_at('12:00' if morning else '21:00').isoformat() }}"

@@ -1,0 +1,118 @@
+# Alerts dashboard (YAML mode). Registered once in configuration.yaml.
+# Built-in cards only. Everything renders from todo.alerts and alerts.jinja.
+title: Alerts
+views:
+  - title: Alerts
+    path: alerts
+    icon: mdi:bell-ring
+    type: sections
+    max_columns: 3
+    sections:
+      # ---- What's waiting ----------------------------------------------------
+      - type: grid
+        cards:
+          - type: heading
+            heading: Pending
+            badges:
+              - type: entity
+                entity: sensor.haas_alerts
+                show_state: true
+          - type: markdown
+            content: "{{ state_attr('sensor.haas_alerts', 'markdown') }}"
+            grid_options: {columns: full}
+          - type: todo-list
+            entity: todo.alerts
+            title: Tick off one
+            hide_completed: true
+            hide_create: true
+            grid_options: {columns: full}
+
+      # ---- What you can do ---------------------------------------------------
+      - type: grid
+        cards:
+          - type: heading
+            heading: Controls
+          - type: tile
+            entity: script.alert_clear_all
+            name: Clear all
+            icon: mdi:broom
+            grid_options: {columns: full}
+            tap_action:
+              action: perform-action
+              perform_action: script.alert_clear_all
+              data: {outcome: served}
+              confirmation: {text: "Clear every pending alert?"}
+          - type: tile
+            entity: script.alert_read_aloud
+            name: Read aloud
+            icon: mdi:bullhorn
+            tap_action: {action: perform-action, perform_action: script.alert_read_aloud}
+          - type: tile
+            entity: script.alert_serve_newest
+            name: Newest done
+            icon: mdi:check
+            tap_action: {action: perform-action, perform_action: script.alert_serve_newest}
+          - type: heading
+            heading: Done today
+            badges:
+              - type: entity
+                entity: sensor.haas_done_today
+                show_state: true
+          - type: markdown
+            grid_options: {columns: full}
+            content: >-
+              {% set icons = {'served': '✅', 'missed': '❌', 'expired': '⏱', 'dismissed': '➖'} %}
+              {% set log = state_attr('sensor.haas_done_today', 'log') or [] %}
+              {% for e in log | selectattr('day', 'eq', now().date() | string) | reverse %}
+              {{ icons.get(e.outcome, '•') }} **{{ e.title }}** · {{ e.at }} · {{ e.outcome }}
+
+              {{ e.detail }}
+
+              {% else %}
+              Nothing cleared yet today.
+              {% endfor %}
+
+      # ---- Reference ---------------------------------------------------------
+      - type: grid
+        cards:
+          - type: heading
+            heading: Colors
+          - type: markdown
+            grid_options: {columns: full}
+            content: "{% from 'haas/alerts.jinja' import palette_md %}{{ palette_md() }}"
+
+  # Board: four lanes, side by side on a big screen, stacked on a phone.
+  # Lanes live in custom_templates/haas/board.jinja.
+  - title: Board
+    path: board
+    icon: mdi:timeline-clock
+    type: sections
+    max_columns: 4
+    sections:
+      - type: grid
+        cards:
+          - {type: heading, heading: Earlier, icon: "mdi:history"}
+          - type: markdown
+            grid_options: {columns: full}
+            content: "{% from 'haas/board.jinja' import earlier %}{{ earlier() }}"
+      - type: grid
+        cards:
+          - {type: heading, heading: Now, icon: "mdi:bell-ring"}
+          - type: markdown
+            grid_options: {columns: full}
+            content: "{% from 'haas/board.jinja' import lane_now %}{{ lane_now() }}"
+      - type: grid
+        cards:
+          - {type: heading, heading: Upcoming, icon: "mdi:clock-fast"}
+          - type: markdown
+            grid_options: {columns: full}
+            content: "{% from 'haas/board.jinja' import upcoming %}{{ upcoming() }}"
+      - type: grid
+        cards:
+          - {type: heading, heading: Later, icon: "mdi:calendar-clock"}
+          - type: markdown
+            grid_options: {columns: full}
+            content: "{% from 'haas/board.jinja' import later %}{{ later() }}"
+
+  # Manage: a switch per alert, tap for HA's editor. Generated at deploy.
+  - !include manage.yaml

@@ -1,0 +1,44 @@
+# The ask:  "Give me bathroom scenes."
+# Goes in:  config/packages/haas/
+# Say "set the bathroom to ember", or put script.bathroom_look on a button.
+script:
+  bathroom_look:
+    alias: "Bathroom · look"
+    mode: restart
+    fields:
+      look: {description: "bright | ember | forest | ocean | off", example: ember, required: true}
+    sequence:
+      - variables:
+          looks:
+            bright: {brightness_pct: 100, color_temp_kelvin: 4000}
+            ember: {brightness_pct: 10, rgb_color: [255, 90, 0]}
+            forest: {brightness_pct: 25, rgb_color: [40, 220, 80]}
+            ocean: {brightness_pct: 25, rgb_color: [0, 120, 255]}
+      - if: "{{ look in looks }}"
+        then:
+          - action: light.turn_on
+            target: {entity_id: light.replace_me_bathroom}
+            data: "{{ looks[look] }}"
+      - if: "{{ look == 'off' }}"
+        then:
+          - action: light.turn_off
+            target: {entity_id: light.replace_me_bathroom}
+
+automation:
+  - id: haas_bathroom_voice
+    alias: "HAAS engine · bathroom looks by voice"
+    mode: queued
+    triggers:
+      - trigger: conversation
+        command:
+          - "set [the] bathroom to {look}"
+          - "bathroom {look}"
+    actions:
+      - variables:
+          look: "{{ trigger.slots.look | default('') | lower | trim }}"
+          known: "{{ look in ['bright', 'ember', 'forest', 'ocean', 'off'] }}"
+      - if: "{{ known }}"
+        then:
+          - action: script.bathroom_look
+            data: {look: "{{ look }}"}
+      - set_conversation_response: "{{ 'Bathroom is on ' ~ look ~ '.' if known else 'I know bright, ember, forest, ocean and off.' }}"

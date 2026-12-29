@@ -1,0 +1,114 @@
+# ============================================================================
+# haas_ledger.yaml — the LONG MEMORY. Every raise and clear lands in
+# /config/haas/ledger.jsonl (one JSON line each, append-only, kept forever).
+#
+#   automation  haas_ledger_write   alert_raised / alert_cleared → one row
+#   automation  haas_ledger_keep    nightly: catch up from the to-do list, then
+#                                   remove its ticked items (the ledger has them)
+#   automation  haas_ledger_catchup on start and after every deploy or GUI save:
+#                                   copy in anything the to-do list holds that the ledger lacks
+#   sensor      sensor.haas_ledger  rows held; attrs: first, last, week, days
+#   command     shell_command.haas_ledger  cmd + base64-JSON arg → tools/haas_ledger.py
+#
+# The file lives in /config, so every HA backup carries it. At ~10 alerts a day
+# it grows about 1.5 MB a year.
+# shell_command and command_line load at startup: ONE HA RESTART after the first deploy.
+# ============================================================================
+
+shell_command:
+  haas_ledger: "python3 /config/haas/haas_ledger.py {{ cmd }} {{ arg | default('') }}"
+
+command_line:
+  - sensor:
+      name: "HAAS ledger"
+      unique_id: haas_ledger
+      icon: mdi:book-clock
+      command: "python3 /config/haas/haas_ledger.py tally"
+      value_template: "{{ value_json.events }}"
+      json_attributes: [first, last, week, days]
+      unit_of_measurement: rows
+      scan_interval: 3600
+      command_timeout: 30
+
+automation:
+  - id: haas_ledger_write
+    alias: "HAAS engine · ledger: write every raise and clear"
+    mode: queued
+    max: 50
+    triggers:
+      - trigger: event
+        event_type: alert_raised
+        id: raised
+      - trigger: event
+        event_type: alert_cleared
+        id: cleared
+    actions:
+      - action: shell_command.haas_ledger
+        response_variable: out
+        data:
+          cmd: append
+          arg: >-
+            {{ dict(trigger.event.data, kind=trigger.id, ts=now().isoformat()) | to_json | base64_encode }}
+      - if: "{{ out.returncode != 0 }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: haas-ledger
+              title: "HAAS ledger write failed"
+              message: "{{ out.stderr | default('', true) | truncate(300) }}"
+      - action: homeassistant.update_entity
+        continue_on_error: true
+        target: {entity_id: sensor.haas_ledger}
+
+  # Gaps (HA down, the writer failing) close on the next start or deploy, not at 03:40.
+  # backfill only appends and skips rows the ledger already holds, so it is safe to repeat.
+  - id: haas_ledger_catchup
+    alias: "HAAS engine · ledger: catch up on start and after deploys"
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: automation_reloaded
+    actions:
+      - delay: 5
+      - action: shell_command.haas_ledger
+        response_variable: out
+        data: {cmd: backfill}
+      - if: "{{ out.returncode not in [0, 1] }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: haas-ledger
+              title: "HAAS ledger catch-up failed"
+              message: "{{ (out.stdout ~ ' ' ~ out.stderr) | truncate(300) }}"
+      - action: homeassistant.update_entity
+        continue_on_error: true
+        target: {entity_id: sensor.haas_ledger}
+
+  # backfill exits 0 only when every ticked alert in the to-do list has its row in
+  # the ledger, so the prune can never outrun the record.
+  - id: haas_ledger_keep
+    alias: "HAAS engine · ledger: nightly catch-up, then prune ticked alerts"
+    mode: single
+    triggers:
+      - trigger: time
+        at: "03:40:00"
+    actions:
+      - action: shell_command.haas_ledger
+        response_variable: out
+        data: {cmd: backfill}
+      - if: "{{ out.returncode == 0 }}"
+        then:
+          - action: todo.remove_completed_items
+            target: {entity_id: todo.alerts}
+        else:
+          - action: persistent_notification.create
+            data:
+              notification_id: haas-ledger
+              title: "HAAS ledger catch-up failed; ticked alerts kept"
+              message: "{{ (out.stdout ~ ' ' ~ out.stderr) | truncate(300) }}"
+      - action: homeassistant.update_entity
+        continue_on_error: true
+        target: {entity_id: sensor.haas_ledger}

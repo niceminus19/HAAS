@@ -1,0 +1,24 @@
+id: haas_voice_history
+alias: "HAAS: voice history"
+description: '"How many times did we do trash this week?" → counted from the ledger.'
+mode: single
+triggers:
+  - trigger: conversation
+    command:
+      - "how many times did we do {thing} this week"
+      - "how often did we do {thing} this week"
+actions:
+  - variables:
+      thing: "{{ trigger.slots.thing | default('') | lower | trim }}"
+  - action: shell_command.haas_ledger
+    response_variable: out
+    data:
+      cmd: count
+      arg: "{{ {'contains': thing, 'days': 7} | to_json | base64_encode }}"
+  - variables:
+      r: "{{ out.stdout | from_json if out.returncode == 0 else {} }}"
+  - set_conversation_response: >-
+      {% if r.count is not defined %}The ledger didn't answer.
+      {% elif r.count == 0 %}Nothing about {{ thing }} was marked done in the last seven days.
+      {% elif r.count == 1 %}Once in the last seven days.
+      {% else %}{{ r.count }} times in the last seven days.{% endif %}

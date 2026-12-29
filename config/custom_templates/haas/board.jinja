@@ -1,0 +1,78 @@
+{#- ==========================================================================
+  board.jinja — the Board view's four lanes, one macro per card.
+  Reads sensor.haas_upcoming (rows), sensor.haas_stream (log), sensor.haas_alerts.
+  Each macro returns markdown for a markdown card.
+========================================================================== -#}
+
+{%- macro _when(ts) -%}
+{%- set d = as_local(as_datetime(ts)) -%}
+{%- set days = (d.date() - now().date()).days -%}
+{{ '' if days == 0 else ('Yesterday ' if days == -1 else ('Tomorrow ' if days == 1 else d.strftime('%a '))) }}{{ d.strftime('%-I:%M %p') }}
+{%- endmacro -%}
+
+{%- macro _emoji(k) -%}
+{%- from 'haas/alerts.jinja' import alert_types -%}
+{%- set types = alert_types() | from_json -%}
+{{ types[k].emoji if k in types else '•' }}
+{%- endmacro -%}
+
+{%- macro _gray(text) -%}<font color="#8a8a8a">{{ text }}</font>{%- endmacro -%}
+
+{%- macro _rows() -%}{{ (state_attr('sensor.haas_upcoming', 'rows') or []) | to_json }}{%- endmacro -%}
+
+{#- Scheduled fires from the last 24h (outcome when the stream saw them) + unscheduled clears. -#}
+{%- macro earlier(limit=8) -%}
+{%- set log = state_attr('sensor.haas_stream', 'log') or [] -%}
+{%- set icons = {'served': '✅', 'missed': '❌', 'expired': '⏱', 'dismissed': '➖'} -%}
+{%- set t0 = now() -%}
+{%- set ns = namespace(e=[], used=[]) -%}
+{%- for r in _rows() | from_json if as_datetime(r.at) <= t0 -%}
+{%- set hit = namespace(uid='', o='') -%}
+{%- for s in log if s.kind == 'raised' and s.type == r.type and (as_timestamp(s.ts) - as_timestamp(r.at)) | abs < 1800 -%}
+{%- set hit.uid = s.uid -%}
+{%- endfor -%}
+{%- if hit.uid -%}
+{%- set ns.used = ns.used + [hit.uid] -%}
+{%- set c = log | selectattr('kind', 'eq', 'cleared') | selectattr('uid', 'eq', hit.uid) | list -%}
+{%- set hit.o = c[0].outcome if c else 'active' -%}
+{%- endif -%}
+{%- if hit.o != 'active' -%}
+{%- set ns.e = ns.e + [{'at': r.at, 'type': r.type, 'title': r.title, 'note': hit.o}] -%}
+{%- endif -%}
+{%- endfor -%}
+{%- for s in log if s.kind == 'cleared' and s.uid not in ns.used -%}
+{%- set ns.e = ns.e + [{'at': s.ts, 'type': s.type, 'title': s.title[2:] | trim, 'note': s.outcome}] -%}
+{%- endfor -%}
+{%- for e in (ns.e | sort(attribute='at'))[-limit:] %}
+{{ _gray(_when(e.at) ~ ' &nbsp; ' ~ _emoji(e.type) ~ ' ' ~ e.title ~ ((' &nbsp; ' ~ icons.get(e.note, '•') ~ ' ' ~ e.note) if e.note else '')) }}<br>
+{%- else %}
+{{ _gray('Nothing in the last day.') }}
+{%- endfor -%}
+{%- endmacro -%}
+
+{%- macro lane_now() -%}
+{%- for i in state_attr('sensor.haas_alerts', 'items') or [] %}
+<ha-alert alert-type="warning" title="{{ _emoji(i.type) }} {{ i.title }}">{{ i.detail }}{% if i.due %} · until {{ _when(i.due) }}{% endif %}</ha-alert>
+{%- else %}
+Nothing pending. The house is in order.
+{%- endfor -%}
+{%- endmacro -%}
+
+{%- macro upcoming(hours=2) -%}
+{%- set a = now().isoformat() -%}
+{%- set b = (now() + timedelta(hours=hours)).isoformat() -%}
+{%- for u in _rows() | from_json if u.at > a and u.at <= b %}
+<ha-alert alert-type="success" title="{{ '~' if u.approx }}{{ _when(u.at) }} &nbsp; {{ _emoji(u.type) }} {{ u.title }}"></ha-alert>
+{%- else %}
+{{ _gray('Nothing in the next ' ~ hours ~ ' hours.') }}
+{%- endfor -%}
+{%- endmacro -%}
+
+{%- macro later(hours=2, limit=8) -%}
+{%- set b = (now() + timedelta(hours=hours)).isoformat() -%}
+{%- for u in (_rows() | from_json | selectattr('at', 'gt', b) | list)[:limit] %}
+{{ _gray(('~' if u.approx else '') ~ _when(u.at) ~ ' &nbsp; ' ~ _emoji(u.type) ~ ' ' ~ u.title) }}<br>
+{%- else %}
+{{ _gray('Nothing scheduled this week.') }}
+{%- endfor -%}
+{%- endmacro -%}

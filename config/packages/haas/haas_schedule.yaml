@@ -1,0 +1,30 @@
+# ============================================================================
+# haas_schedule.yaml — the Board's Upcoming/Later lanes follow GUI edits.
+# Deploy generates custom_templates/haas/schedule.jinja from this repo. Between deploys,
+# every automation reload (a GUI save, an enable/disable from the editor) re-runs
+# the same generator on HA against the live automations.yaml, then reloads the
+# templates. The generator ships to /config/haas/haas_sync.py with each deploy.
+# ============================================================================
+
+shell_command:
+  haas_schedule: >-
+    python3 /config/haas/haas_sync.py schedule
+    --live /config/automations.yaml
+    --out /config/custom_templates/haas/schedule.jinja
+
+automation:
+  - id: haas_schedule_follow
+    alias: "HAAS engine · board follows automation edits"
+    description: "After any automation reload, rebuild the Board schedule from the live automations."
+    mode: restart
+    triggers:
+      - trigger: event
+        event_type: automation_reloaded
+    actions:
+      - delay: 2
+      - action: shell_command.haas_schedule
+        response_variable: out
+      - if: "{{ out.returncode == 0 and 'schedule updated' in out.stdout }}"
+        then:
+          - action: homeassistant.reload_custom_templates
+          - event: haas_board_refresh

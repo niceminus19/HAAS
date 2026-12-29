@@ -1,0 +1,32 @@
+id: haas_voice_clear
+alias: "HAAS: voice clear"
+description: >-
+  Say it to Assist, by voice or text. Clears every pending alert. A satellite answers
+  with your sound if house.jinja has one; otherwise the answer is a sentence.
+mode: single
+triggers:
+  - trigger: conversation
+    command:
+      - "clear [(the|my|all)] alerts"
+      - "clear every alert"
+actions:
+  - action: script.alert_clear_all
+    data: {outcome: served}
+    response_variable: res
+  - variables:
+      n: "{{ res.count | int(0) }}"
+      kind: "{{ 'cleared' if n > 0 else 'empty' }}"
+      clip: "{% from 'haas/house.jinja' import sound %}{{ sound(kind) | trim }}"
+      dev: "{{ trigger.device_id | default('', true) }}"
+      sat: >-
+        {{ (device_entities(dev) | select('match', 'assist_satellite\.') | first | default('')) if dev else '' }}
+  - if: "{{ clip != '' and sat != '' }}"
+    then:
+      # In the background, so the satellite can finish and be free to play it.
+      - action: script.turn_on
+        target: {entity_id: script.alert_sound}
+        data: {variables: {kind: "{{ kind }}", device_id: "{{ dev }}"}}
+      - set_conversation_response: ""
+    else:
+      - set_conversation_response: >-
+          {{ 'Nothing to clear.' if n == 0 else 'Cleared one alert.' if n == 1 else 'Cleared ' ~ n ~ ' alerts.' }}

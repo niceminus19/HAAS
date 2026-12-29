@@ -1,0 +1,24 @@
+id: haas_lawn
+alias: "HAAS: lawn watering"
+description: "Steps in sequence: water on after sunset, off 30 minutes later."
+mode: single
+triggers:
+  - trigger: sun
+    event: sunset
+    offset: "00:30:00"
+conditions:
+  - {condition: time, weekday: [tue, sat]}
+actions:
+  - action: script.alert_raise
+    data:
+      type: water_on
+      title: water the lawn
+      detail: "Turn the sprinklers on. Off at {{ (now() + timedelta(minutes=30)).strftime('%-I:%M %p') }}."
+      expires: "{{ (now() + timedelta(minutes=30)).isoformat() }}"
+  - delay: {minutes: 30}
+  - action: script.alert_raise
+    data:
+      type: water_off
+      title: turn off the sprinklers
+      detail: Shut the water off, then tick this.
+      expires: "{{ (now() + timedelta(hours=1)).isoformat() }}"
