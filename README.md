@@ -151,11 +151,9 @@ To add a surface of your own (a TV, an LED sign), listen for the `alert_raised` 
   and for Home Assistant itself. The AI has its own Forgejo account, so its commits carry
   its name.
 - **Forgejo and Drone** run at home. A push to `main` tests and deploys.
-- **Speech runs on a separate machine.** Whisper (hearing) and Piper (speaking) sit on a
-  small server, and the Raspberry Pi running Home Assistant calls them over the network,
-  through [Wyoming](https://www.home-assistant.io/integrations/wyoming/). The heavy work
-  stays off the Pi. A different Piper voice takes over each day: list yours under
-  `personas` in `alerts.jinja`.
+- **Home Assistant** runs on a Raspberry Pi 4. Four voice satellites listen around the
+  house, and a mini PC does the speech work so the Pi stays quick. What each box does, and
+  what happens when you say something: [docs/HARDWARE.md](docs/HARDWARE.md).
 - **Home Assistant lives on an IoT VLAN** with the lights and TVs. That network can't open
   connections to the main one, except where a firewall rule allows it, such as Home
   Assistant to the speech server. A compromised gadget has less to reach. If you do this,
@@ -174,6 +172,7 @@ config/custom_templates/haas/alerts.jinja   ALERT TYPES    colors, emoji, naggin
 config/automations/                         YOUR ALERTS    one file each, GUI-editable
 config/packages/haas/                       THE ENGINE     plus features your AI adds
 .drone.yml  docs/PIPELINE.md                push to deploy
+docs/HARDWARE.md  docs/DEVICES.md           what it runs on, what it works with
 tools/                                      deploy, discover, check, tests
 ```
 

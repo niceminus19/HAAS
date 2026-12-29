@@ -2,7 +2,8 @@
 
 HAAS uses Home Assistant entities, so the only question is what an entity can do.
 Get the device working in Home Assistant first; `make discover` then sorts what you
-have by ability.
+have by ability. For the boxes behind it all, and how voice works, see
+[HARDWARE.md](HARDWARE.md).
 
 ## The lamp
 

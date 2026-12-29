@@ -81,7 +81,7 @@ the device. The first ask is a do, the third is a remind.
    - Would they like sound clips as quick replies? They upload their own; never fetch or
      add audio yourself, and never commit any.
 5. **Configure** `house.jinja`, with docs/DEVICES.md for `lamp_mode` and `speak_via`.
-   Leave out what they don't have.
+   Leave out what they don't have. If they want voice, docs/HARDWARE.md has the parts.
 6. **Add their first ask or two**, then `make test`, `make plan`, a yes, `make deploy`.
    Deploy prints missing `configuration.yaml` lines and says when one restart is needed.
 7. **Prove it.** `make check-house` must pass. Raise a test alert (type `reminder`) and ask
