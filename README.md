@@ -41,8 +41,7 @@ HAAS is that path.
 - **It's yours.** Git, CI and Home Assistant all run in your home. The AI is the part you
   choose: this was built with Claude, and [AGENTS.md](AGENTS.md) is plain text any
   assistant can follow.
-- **Any brand.** It speaks to Home Assistant, never to a vendor. The author's lights are
-  Govee and GE; yours can be anything. See [docs/DEVICES.md](docs/DEVICES.md).
+- **Any brand.** It speaks to Home Assistant, never to a vendor. The author's See [docs/DEVICES.md](docs/DEVICES.md).
 
 ## What's in the box
 
