@@ -1,6 +1,6 @@
 # HAAS
 
-**Talk to your AI. Your house changes.**
+**Home Assistant Alerting System**
 
 > "Make this light go green at 6 on Tuesdays."
 
